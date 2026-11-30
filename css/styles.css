@@ -238,6 +238,24 @@ input[type='range'] { accent-color: var(--accent); }
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
+/* Crop editor: overlays the preview while open. The map stays light in dark mode, like a paper trail map. */
+.crop-row { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin: 0 0 10px; }
+.crop-status { font-size: 12px; color: var(--muted); flex: 1; min-width: 140px; }
+.crop-status.on { color: var(--ink); font-weight: 600; }
+.crop-editor { position: absolute; inset: 4px 24px 20px; display: flex; flex-direction: column; gap: 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); padding: 12px; z-index: 2; }
+.crop-help { margin: 0; font-size: 13px; color: var(--muted); }
+.crop-help b { color: var(--ink); }
+.crop-map { flex: 1; min-height: 0; width: 100%; background: #f6f7f8; border: 1px solid var(--line); border-radius: 8px; cursor: crosshair; touch-action: none; user-select: none; }
+.crop-map path { fill: none; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.crop-run { stroke-width: 2.4; }
+.crop-lift { stroke-width: 1.4; stroke-dasharray: 5 4; }
+.crop-run.out, .crop-lift.out { stroke: #c3c9cf; stroke-width: 1.4; }
+.crop-map .crop-lasso { fill: rgba(29, 53, 87, 0.08); stroke: #1d3557; stroke-width: 1.6; stroke-dasharray: 7 5; }
+.crop-north path { fill: #5e6a76; stroke: none; }
+.crop-north text { font: 600 13px 'UI Sans', sans-serif; fill: #5e6a76; }
+.crop-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.crop-summary { flex: 1; min-width: 180px; font-size: 13px; }
+
 .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; padding: 0 20px 12px; }
 .fact { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
 .fact small { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; }
@@ -252,7 +270,7 @@ input[type='range'] { accent-color: var(--accent); }
   .panel { position: static; max-height: none; border-right: 0; order: 2; padding: 12px 16px; }
   .stage { order: 1; }
   .preview-wrap { min-height: min(92vw, 70vh); }
-  .preview { inset: 4px 16px 12px; }
+  .preview, .crop-editor { inset: 4px 16px 12px; }
   .topbar { padding: 10px 16px; }
   .brand p { display: none; }
   .stage-toolbar, .facts, .attribution { padding-left: 16px; padding-right: 16px; }

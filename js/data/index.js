@@ -6,6 +6,7 @@ import { polygonRings, bboxAround } from './geo.js';
 import { fetchOverpassFeatures, nominatimSearch } from './overpass.js';
 import { buildModel, attachElevation, computeStats } from './model.js';
 import { loadDem } from './dem.js';
+import { cropFeatures } from './crop.js';
 
 export async function search(query, { signal } = {}) {
   // Bundled data first: same-origin, so it works on any network.
@@ -31,9 +32,10 @@ export async function search(query, { signal } = {}) {
 
 /**
  * Load everything needed to draw an area.
- * onProgress(message) is called as steps complete.
+ * onProgress(message) is called as steps complete. cropFor(area), if given,
+ * returns a saved crop ring for the loaded area (or null).
  */
-export async function loadArea(area, { signal, onProgress = () => {} } = {}) {
+export async function loadArea(area, { signal, onProgress = () => {}, cropFor = () => null } = {}) {
   if (area.source === 'openskimap' && area.partial) {
     try {
       area = { ...(await getSkiArea(area.id, { signal })), partial: false };
@@ -80,10 +82,29 @@ export async function loadArea(area, { signal, onProgress = () => {} } = {}) {
     throw new Error(`no trail data could be loaded (${notes.join(' · ')})`);
   }
 
-  const model = buildModel(features);
+  const built = await buildArea(area, features, { crop: cropFor(area), signal, onProgress });
+  return { area, features, notes, ...built };
+}
+
+/**
+ * Model, terrain and stats for an area's runs and lifts, keeping only those
+ * inside `crop` (a lon/lat ring) when given. A crop that keeps no runs is
+ * ignored (returned crop: null).
+ */
+export async function buildArea(area, features, { crop = null, signal, onProgress = () => {} } = {}) {
+  let model = null;
+  if (crop) {
+    const kept = cropFeatures(features, crop);
+    model = kept.runs.length ? buildModel(kept) : null;
+    if (!model || !model.runs.length) {
+      model = null;
+      crop = null;
+    }
+  }
+  model = model || buildModel(features);
   onProgress('Loading terrain…');
   const dem = await loadDem(model.proj, model.radius * Math.SQRT2 * 1.03, { signal });
   attachElevation(model, dem);
-  const stats = computeStats(area, model, dem);
-  return { area, features, model, dem, stats, notes };
+  const stats = computeStats(area, model, dem, { cropped: !!crop });
+  return { model, dem, stats, crop };
 }

@@ -22,6 +22,7 @@ real elevation model, and are drawn in one of two views:
 | **Search** | Ski areas worldwide via OpenSkiMap. Falls back to OpenStreetMap Nominatim + Overpass if needed. |
 | **Stats** | Summit and base elevation, vertical drop, trail count with a difficulty breakdown, toughest run, lift count, location, and coordinates (centre, summit or base; decimal or DMS). Every value can be overridden. |
 | **Templates** | **Summit** (art over title + icon stats row), **Topo** (contour map, checkered map border, title cartouche, north arrow), **Badge** (round seal with text on arcs), **Lift Ticket** (tear-off stub, dotted stat leaders, serial number made from the coordinates). |
+| **Crop trails** | When a ski area's data takes in a neighbouring resort (or a customer wants just one peak), **Crop trails…** opens a north-up plan of every run and lift: draw a loop around the ones to keep. Runs and lifts with less than half their length inside the loop are left off, and the artwork, framing, stats and coordinates are redrawn from what's kept (summit, base and centre then come from the terrain under the kept trails). The crop is remembered for that ski area; **Show all** removes it. |
 | **Personalisation** | Title, location line, a script-font message ("Our first run together · 2026"), and a **favourite run** drawn as a ribbon with a star or heart marker. |
 | **Laser export** | True-size mm SVG made only of filled `<path>`s: every line is outlined to its engraved width (no thin score lines), text is converted to outlines, and overlaps are merged so nothing burns twice. There are no fonts, masks, clip paths or dash arrays. Each layer has its own colour so it can get its own power and speed. Optional per-difficulty trail layers and a red outline of the blank. |
 | **Mockups** | PNG export of the material preview, for product listings. |
@@ -164,6 +165,7 @@ product.
 ```
 index.html, css/styles.css     UI
 js/main.js                     state, controls, preview, export
+js/crop-editor.js              crop tool: plan of runs/lifts, draw a loop to keep (js/data/crop.js filters)
 js/content.js                  stats → printable content (icons, units, overrides)
 js/format.js                   units, coordinates, difficulty conventions (NA / EU / JP)
 js/fonts.js                    bundled OFL fonts (Fontsource WOFF, latin + latin-ext)
@@ -191,7 +193,7 @@ fonts/                         Cinzel, Playfair Display, Bebas Neue, Josefin San
 ## Tests
 
 ```bash
-npm test             # unit tests (node --test): geometry, contours, hidden lines, stats, text, SVG safety
+npm test             # unit tests (node --test): geometry, contours, hidden lines, stats, crop, text, SVG safety
 npm run test:e2e     # headless Chromium end-to-end run with all APIs mocked (needs Playwright)
 npm run test:layout  # geometric check of every template × size × worst-case text (needs Playwright)
 ```

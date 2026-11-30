@@ -252,6 +252,55 @@ await step('settings persist across reloads', async () => {
   assert.equal(await page.evaluate(() => window.__fallLine.settings.view.mode), 'map');
 });
 
+const trailsFact = async () => Number((await page.textContent('#facts')).match(/Trails\s*(\d+)/)[1]);
+
+await step('crop: a loop drawn on the trail map keeps only the trails inside it', async () => {
+  await page.click('#view-mode button[data-value="3d"]');
+  await page.click('#crop-open');
+  await page.waitForSelector('#crop-editor:not(.hidden) #crop-map path.crop-run');
+  assert.match(await page.textContent('#crop-summary'), /All \d+ trails/);
+  const before = await trailsFact();
+  const box = await page.locator('#crop-map').boundingBox();
+  // Press, drag around the left half of the map, release.
+  const at = ([fx, fy]) => [box.x + box.width * fx, box.y + box.height * fy];
+  await page.mouse.move(...at([0.02, 0.02]));
+  await page.mouse.down();
+  for (const p of [[0.5, 0.02], [0.5, 0.98], [0.02, 0.98], [0.02, 0.04]]) await page.mouse.move(...at(p), { steps: 12 });
+  await page.mouse.up();
+  assert.match(await page.textContent('#crop-summary'), /Keeping \d+ of \d+ trails/);
+  assert.ok((await page.$$eval('#crop-map path.out', (e) => e.length)) > 0, 'trails outside the loop are greyed out');
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'app-crop-editor.png') });
+  await page.click('#crop-apply');
+  await page.waitForFunction((n) => +(document.querySelector('#facts').textContent.match(/Trails\s*(\d+)/) || [])[1] < n, before);
+  const after = await trailsFact();
+  assert.ok(after > 0 && after < before, `${after} of ${before} trails`);
+  assert.match(await page.textContent('#crop-status'), /Cropped/);
+  assert.equal(await page.textContent('#crop-open'), 'Edit crop…');
+  assert.ok(await page.isHidden('#crop-editor'));
+  if (SHOTS) await page.screenshot({ path: path.join(SHOTS, 'app-cropped.png') });
+});
+
+await step('crop: is remembered for the ski area', async () => {
+  const cropped = await trailsFact();
+  await page.reload();
+  await page.waitForFunction(() => /Cropped/.test(document.querySelector('#crop-status').textContent), null, { timeout: 30000 });
+  assert.equal(await trailsFact(), cropped);
+  assert.match(await page.textContent('#search-status'), /saved crop is applied/);
+});
+
+await step('crop: Escape closes the editor without changes, Show all restores every trail', async () => {
+  const cropped = await trailsFact();
+  await page.click('#crop-open');
+  await page.click('#crop-clear');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#crop-editor'));
+  assert.equal(await trailsFact(), cropped);
+  await page.click('#crop-reset');
+  await page.waitForFunction(() => /Trails\s*34/.test(document.querySelector('#facts').textContent));
+  assert.match(await page.textContent('#crop-status'), /every trail/);
+  assert.deepEqual(await page.evaluate(() => Object.keys(window.__fallLine.crops)), []);
+});
+
 await step('no console errors', async () => {
   assert.deepEqual(errors, []);
 });

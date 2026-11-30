@@ -100,7 +100,12 @@ export function groupTrails(runs, minUnnamedLength = 250) {
   return [...named.values(), ...unnamed];
 }
 
-export function computeStats(area, model, dem) {
+/**
+ * Stats printed on the design. With `cropped`, the ski area's published
+ * elevations and centre describe more than what's drawn, so summit, base and
+ * centre come from the kept runs and lifts instead.
+ */
+export function computeStats(area, model, dem, { cropped = false } = {}) {
   const trails = groupTrails(model.runs);
   const byClass = { easy: 0, intermediate: 0, advanced: 0, expert: 0, other: 0 };
   let maxDifficulty = null;
@@ -119,7 +124,7 @@ export function computeStats(area, model, dem) {
       if (z < base.z) base = { z, p };
     }
   }
-  const st = area.statistics || {};
+  const st = (!cropped && area.statistics) || {};
   const summit = Number.isFinite(st.maxElevation) ? st.maxElevation : top.z;
   const baseElev = Number.isFinite(st.minElevation) ? st.minElevation : base.z;
 
@@ -138,7 +143,7 @@ export function computeStats(area, model, dem) {
     trailNames: named,
     summitLonLat: top.p ? model.proj.toLonLat(top.p) : model.center,
     baseLonLat: base.p ? model.proj.toLonLat(base.p) : model.center,
-    centerLonLat: area.center || model.center,
+    centerLonLat: (!cropped && area.center) || model.center,
   };
 }
 

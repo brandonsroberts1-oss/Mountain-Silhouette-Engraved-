@@ -1,7 +1,9 @@
 // App wiring: state, controls, live preview and export.
 
-import { search, loadArea } from './data/index.js';
+import { search, loadArea, buildArea } from './data/index.js';
 import { loadIndex, bundledInfo } from './data/local.js';
+import { cropKey } from './data/crop.js';
+import { createCropEditor } from './crop-editor.js';
 import { buildScene, uphillBearing } from './render/scene.js';
 import { composeDesign } from './render/compose.js';
 import { TEMPLATES, getTemplate } from './render/templates.js';
@@ -13,7 +15,7 @@ import {
 } from './format.js';
 
 // Shown in the footer so a stale cached copy is easy to spot.
-export const APP_VERSION = '1.5.1';
+export const APP_VERSION = '1.6.0';
 
 const QUICK_PICKS = ['Mount Snow', 'Killington', 'Stowe', 'Vail', 'Jackson Hole', 'Whistler Blackcomb', 'Zermatt', 'Niseko'];
 const STORAGE_KEY = 'fall-line-studio:v2';
@@ -64,23 +66,28 @@ function loadSettings() {
         if (saved.settings[k] === undefined) continue;
         s[k] = typeof s[k] === 'object' ? { ...s[k], ...saved.settings[k] } : saved.settings[k];
       }
-      return { settings: s, lastArea: saved.lastArea || null };
+      const crops = saved.crops && typeof saved.crops === 'object' ? saved.crops : {};
+      return { settings: s, lastArea: saved.lastArea || null, crops };
     }
   } catch {
     // Storage unavailable or corrupt: fall back to defaults.
   }
-  return { settings: structuredClone(DEFAULTS), lastArea: null };
+  return { settings: structuredClone(DEFAULTS), lastArea: null, crops: {} };
 }
 
 const boot = loadSettings();
 const settings = boot.settings;
+// Crop loops (lon/lat rings) by ski area, so a resort reopens cropped the same way.
+const crops = boot.crops;
+const MAX_SAVED_CROPS = 40;
 
 // Per-area state (reset when a new area loads).
-let current = null; // { area, model, dem, stats, autoAzimuth, texts, overrides, convention, highlight, source }
+let current = null; // { area, features, crop, model, dem, stats, autoAzimuth, texts, overrides, convention, highlight }
 let sceneCache = { key: '', scene: null };
 let lastDoc = null;
 let searchCtl = null;
 let loadCtl = null;
+let cropCtl = null;
 const fontSets = {};
 
 function save() {
@@ -89,7 +96,7 @@ function save() {
     if (lastArea && JSON.stringify(lastArea).length > 150000) {
       lastArea = { ...lastArea, geometry: { type: 'Point', coordinates: lastArea.center } };
     }
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings, lastArea }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ settings, lastArea, crops }));
   } catch {
     // Ignore quota / privacy-mode errors.
   }
@@ -396,11 +403,17 @@ function renderResults(results) {
 
 async function selectArea(area) {
   loadCtl?.abort();
+  cropCtl?.abort();
+  cropEditor.close();
   const ctl = new AbortController();
   loadCtl = ctl;
   setBusy(`Loading ${area.name}…`, { cancellable: true });
   try {
-    const data = await loadArea(area, { signal: ctl.signal, onProgress: (m) => ctl === loadCtl && setBusy(m, { cancellable: true }) });
+    const data = await loadArea(area, {
+      signal: ctl.signal,
+      onProgress: (m) => ctl === loadCtl && setBusy(m, { cancellable: true }),
+      cropFor: (a) => crops[cropKey(a)] || null,
+    });
     current = {
       ...data,
       autoAzimuth: uphillBearing(data.model, data.dem),
@@ -411,7 +424,10 @@ async function selectArea(area) {
     };
     sceneCache = { key: '', scene: null };
     settings.view.azimuthOffset = 0;
-    setStatus(`Loaded ${data.model.runs.length} trails and ${data.model.lifts.length} lifts from ${data.features.source}.`);
+    setStatus(
+      `Loaded ${data.model.runs.length} trails and ${data.model.lifts.length} lifts from ${data.features.source}.` +
+        (data.crop ? ' Your saved crop is applied (Edit crop… to change it).' : '')
+    );
     hydrateAreaControls();
     syncControls();
     schedule();
@@ -422,6 +438,69 @@ async function selectArea(area) {
   } finally {
     if (ctl === loadCtl) setBusy('');
   }
+}
+
+// ---------------------------------------------------------------------------
+// Crop: keep only the trails inside a loop drawn on a plan of the area.
+
+const cropEditor = createCropEditor({
+  root: $('crop-editor'),
+  map: $('crop-map'),
+  summary: $('crop-summary'),
+  clear: $('crop-clear'),
+  cancel: $('crop-cancel'),
+  apply: $('crop-apply'),
+});
+
+function rememberCrop(area, ring) {
+  const key = cropKey(area);
+  delete crops[key];
+  if (ring) crops[key] = ring;
+  const keys = Object.keys(crops);
+  for (const k of keys.slice(0, Math.max(0, keys.length - MAX_SAVED_CROPS))) delete crops[k];
+  save();
+}
+
+/** Rebuild the current area from the runs and lifts inside ring (null: all of them). */
+async function applyCrop(ring) {
+  const target = current;
+  if (!target) return;
+  cropCtl?.abort();
+  const ctl = new AbortController();
+  cropCtl = ctl;
+  setBusy(ring ? 'Cropping trails…' : 'Restoring all trails…');
+  try {
+    const built = await buildArea(target.area, target.features, { crop: ring, signal: ctl.signal });
+    if (current !== target) return;
+    Object.assign(current, built, { autoAzimuth: uphillBearing(built.model, built.dem) });
+    if (current.highlight && !built.stats.trailNames.includes(current.highlight)) current.highlight = '';
+    sceneCache = { key: '', scene: null };
+    rememberCrop(current.area, built.crop);
+    const { trailCount, liftCount } = built.stats;
+    setStatus(built.crop ? `Cropped: ${trailCount} trails and ${liftCount} lifts kept.` : `Showing all ${trailCount} trails and ${liftCount} lifts.`);
+    hydrateAreaControls();
+    syncStatInputs();
+    schedule();
+  } catch (err) {
+    if (err.name === 'AbortError') return;
+    console.error(err);
+    setStatus(`Couldn't crop the trails: ${err.message}`, true);
+  } finally {
+    if (ctl === cropCtl) setBusy('');
+  }
+}
+
+function updateCropControls() {
+  const on = !!current?.crop;
+  $('crop-open').disabled = !current;
+  $('crop-open').textContent = on ? 'Edit crop…' : 'Crop trails…';
+  $('crop-reset').classList.toggle('hidden', !on);
+  $('crop-status').classList.toggle('on', on);
+  $('crop-status').textContent = !current
+    ? 'Leave neighbouring resorts off the design.'
+    : on
+      ? `Cropped: ${current.stats.trailCount} trails, ${current.stats.liftCount} lifts`
+      : 'Showing every trail and lift.';
 }
 
 function cancelLoad() {
@@ -632,6 +711,10 @@ function wireControls() {
   });
 
   $('busy-cancel').addEventListener('click', cancelLoad);
+  $('crop-open').addEventListener('click', () => {
+    if (current) cropEditor.open(current.features, current.crop, (ring) => applyCrop(ring));
+  });
+  $('crop-reset').addEventListener('click', () => applyCrop(null));
   $('btn-export-svg').addEventListener('click', () => exportSvg().catch((err) => setStatus(`SVG export failed: ${err.message}`, true)));
   $('btn-export-png').addEventListener('click', () => exportPng().catch((err) => setStatus(`PNG export failed: ${err.message}`, true)));
 }
@@ -698,6 +781,7 @@ function hydrateAreaControls() {
   for (const name of current ? current.stats.trailNames : []) hl.append(new Option(name, name));
   hl.value = current ? current.highlight : '';
   $('convention').value = current ? current.convention : 'north_america';
+  updateCropControls();
   renderFacts();
 }
 
@@ -782,4 +866,4 @@ if (boot.lastArea) {
 }
 
 // Exposed for automated tests.
-window.__fallLine = { settings, get current() { return current; }, get doc() { return lastDoc; }, selectArea, schedule };
+window.__fallLine = { settings, crops, get current() { return current; }, get doc() { return lastDoc; }, selectArea, schedule, applyCrop };

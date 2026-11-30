@@ -632,6 +632,40 @@ test('OpenSnowMap reader handles uncompressed XML read in tiny chunks', async ()
   }
 });
 
+test('crop keeps runs and lifts mostly inside the loop', async () => {
+  const { cropFeatures, insideShare, cropKey } = await import('../js/data/crop.js');
+  // Loop around x in [0, 1] (lon), y in [0, 1] (lat), near the equator.
+  const ring = [[0, 0], [0.01, 0], [0.01, 0.01], [0, 0.01]];
+  const inside = { name: 'In', coords: [[0.002, 0.002], [0.008, 0.008]] };
+  const outside = { name: 'Neighbour', coords: [[0.02, 0.02], [0.03, 0.03]] };
+  const mostlyIn = { name: 'Edge', coords: [[0.004, 0.005], [0.012, 0.005]] }; // 75% inside
+  const mostlyOut = { name: 'Edge out', coords: [[0.008, 0.005], [0.016, 0.005]] }; // 25% inside
+  const lift = { name: 'Long lift', type: 'chair_lift', coords: [[0.001, 0.001], [0.0115, 0.0015]] }; // straight, 2 points, ~86% in
+  assert.ok(Math.abs(insideShare(inside.coords, ring) - 1) < 1e-9);
+  assert.equal(insideShare(outside.coords, ring), 0);
+  assert.ok(Math.abs(insideShare(mostlyIn.coords, ring) - 0.75) < 0.05);
+  const kept = cropFeatures({ runs: [inside, outside, mostlyIn, mostlyOut], lifts: [lift], source: 'x' }, ring);
+  assert.deepEqual(kept.runs.map((r) => r.name), ['In', 'Edge']);
+  assert.deepEqual(kept.lifts.map((l) => l.name), ['Long lift'], 'long straight lifts are sampled along their length');
+  assert.equal(kept.source, 'x');
+  const all = { runs: [inside], lifts: [] };
+  assert.equal(cropFeatures(all, null), all, 'no loop keeps everything');
+  assert.equal(cropKey({ name: 'Sugarbush', center: [-72.9049, 44.1359] }), 'Sugarbush|-72.90,44.14');
+});
+
+test('cropped stats come from the kept trails, not the ski area totals', () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/synthetic-area.json'), 'utf8'));
+  const model = buildModel(fixture.features);
+  const dem = { sample: (x, y) => 1000 + y * 0.1 };
+  const area = { ...fixture.area, center: [-70, 40], statistics: { minElevation: 1, maxElevation: 9999 } };
+  const full = computeStats(area, model, dem);
+  assert.equal(full.summit, 9999);
+  assert.deepEqual(full.centerLonLat, [-70, 40]);
+  const cropped = computeStats(area, model, dem, { cropped: true });
+  assert.ok(cropped.summit < 9999 && cropped.base > 1, 'summit and base from the terrain under the kept trails');
+  assert.deepEqual(cropped.centerLonLat, model.center);
+});
+
 test('bundled search ranks name matches, ignores accents and finds places', async () => {
   const { rankAreas } = await import('../js/data/local.js');
   const mk = (name, region, runCount) => ({ name, key: name.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, ''), placeKey: region.toLowerCase(), runCount });

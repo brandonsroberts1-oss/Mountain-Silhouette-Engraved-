@@ -50,6 +50,11 @@
 
       <section class="card" id="sec-art">
         <h2>3 · Trail artwork</h2>
+        <div class="crop-row">
+          <button type="button" class="btn" id="crop-open" disabled>Crop trails…</button>
+          <span id="crop-status" class="crop-status">Leave neighbouring resorts off the design.</span>
+          <button type="button" class="btn tiny hidden" id="crop-reset">Show all</button>
+        </div>
         <div class="segmented" id="view-mode">
           <button type="button" data-value="3d">Mountain view</button>
           <button type="button" data-value="map">Top-down map</button>
@@ -202,6 +207,16 @@
           <svg viewBox="0 0 120 70" aria-hidden="true"><path d="M5 62 42 14l16 22 10-12 47 38z" /><path d="M42 14l-9 12 6-2 4 5 5-5 6 2z" class="snow" /></svg>
           <p><b>Search for a ski area</b> to draw its trails.</p>
           <p class="hint">Trails &amp; lifts come from OpenStreetMap, terrain from AWS Terrain Tiles.</p>
+        </div>
+        <div id="crop-editor" class="crop-editor hidden" role="dialog" aria-label="Crop trails">
+          <p class="crop-help"><b>Draw a loop around the trails to keep.</b> Runs and lifts outside it are left off the design, and the artwork and stats are redrawn from what's left. Hover a trail to see its name.</p>
+          <svg id="crop-map" class="crop-map" preserveAspectRatio="xMidYMid meet" aria-label="Trail map: drag to draw the crop loop"></svg>
+          <div class="crop-actions">
+            <span id="crop-summary" class="crop-summary" role="status" aria-live="polite"></span>
+            <button type="button" class="btn" id="crop-clear">Clear loop</button>
+            <button type="button" class="btn" id="crop-cancel">Cancel</button>
+            <button type="button" class="btn primary" id="crop-apply">Apply</button>
+          </div>
         </div>
         <div id="busy" class="busy hidden" role="status" aria-live="polite"><span class="spinner"></span><span id="busy-text">Loading…</span><span id="busy-time" class="busy-time"></span><button type="button" id="busy-cancel" class="btn tiny hidden">Cancel</button></div>
       </div>
