@@ -111,6 +111,7 @@ export async function readOpenSkiMap([skiAreasFile, runsFile, liftsFile], { only
       minE: Number.isFinite(st.minElevation) ? Math.round(st.minElevation) : null,
       maxE: Number.isFinite(st.maxElevation) ? Math.round(st.maxElevation) : null,
       web: (p.websites || [])[0] || '',
+      wikidata: p.wikidataID || null,
     });
   }
   console.log(`ski areas: ${areas.size} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);

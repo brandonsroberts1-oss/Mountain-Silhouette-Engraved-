@@ -38,7 +38,11 @@ const AREA_ID = fixture.area.id;
 const DATA_SRC = path.join(ROOT, 'tests/.cache/openskimap-src');
 const DATA_DIR = path.join(ROOT, 'tests/.cache/data');
 writeOpenSkiMapFixture(DATA_SRC, fixture);
-execFileSync('node', [path.join(ROOT, 'scripts/build-data.mjs'), '--source-dir', DATA_SRC, '--out', DATA_DIR], { stdio: 'ignore' });
+execFileSync('node', [path.join(ROOT, 'scripts/build-data.mjs'), '--source-dir', DATA_SRC, '--out', DATA_DIR, '--wikipedia', 'none'], { stdio: 'ignore' });
+// Published figures as the build adds them from Wikipedia (fetching is covered by the unit tests).
+const PUBLISHED = { source: 'Wikipedia', title: 'Test Peak', top: [3600, 'ft'], base: [1900, 'ft'], trails: 86, lifts: 19 };
+const areaFile = path.join(DATA_DIR, 'areas', `${AREA_ID}.json`);
+fs.writeFileSync(areaFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(areaFile, 'utf8')), published: PUBLISHED }));
 let bundle = true; // serve /data/ (the self-hosted trail data)
 
 const areaFeature = {
@@ -178,9 +182,27 @@ await step('selecting an area renders a preview with stats', async () => {
   await page.waitForFunction(() => document.querySelectorAll('#preview svg path').length > 20);
   assert.match(await page.textContent('#search-status'), /bundled OpenSkiMap data/);
   const facts = await page.textContent('#facts');
-  assert.match(facts, /Summit/);
-  assert.match(facts, /Trails\s*34/);
+  assert.match(facts, /Summit\s*3,600 FT/, 'published summit, exactly');
+  assert.match(facts, /Base\s*1,900 FT/);
+  assert.match(facts, /Vertical\s*1,700 FT/);
+  assert.match(facts, /Trails\s*86/);
+  assert.match(facts, /Lifts\s*19/);
   assert.match(facts, /42\.\d{4}° N/);
+  const source = await page.textContent('#stats-source');
+  assert.match(source, /Published figures \(summit, base, vertical, trail count, lift count\) from Wikipedia: Test Peak/);
+  assert.match(source, /Map estimate: [\d,]+ ft summit, [\d,]+ ft base, 34 trails, 7 lifts/);
+  assert.equal(await page.getAttribute('#stats-source a', 'href'), 'https://en.wikipedia.org/wiki/Test_Peak');
+});
+
+await step('published figures print exactly on the design and can be switched off', async () => {
+  const printed = await page.evaluate(() => window.__fallLine.content.stats.map((s) => `${s.value} ${s.unit}`.trim()));
+  assert.ok(printed.includes('3,600 FT') && printed.includes('1,700 FT') && printed.includes('86'), printed.join(', '));
+  await page.click('#usePublished');
+  await page.waitForFunction(() => /Trails\s*34/.test(document.querySelector('#facts').textContent));
+  assert.match(await page.textContent('#stats-source'), /switched off/);
+  assert.doesNotMatch(await page.textContent('#facts'), /Summit\s*3,600 FT/);
+  await page.click('#usePublished');
+  await page.waitForFunction(() => /Trails\s*86/.test(document.querySelector('#facts').textContent));
 });
 
 for (const id of ['summit', 'topo', 'badge', 'ticket']) {
@@ -256,6 +278,9 @@ const trailsFact = async () => Number((await page.textContent('#facts')).match(/
 
 await step('crop: a loop drawn on the trail map keeps only the trails inside it', async () => {
   await page.click('#view-mode button[data-value="3d"]');
+  // Published figures belong to the resort and stay put; compare map counts.
+  if (await page.isChecked('#usePublished')) await page.click('#usePublished');
+  await page.waitForFunction(() => /Trails\s*34/.test(document.querySelector('#facts').textContent));
   await page.click('#crop-open');
   await page.waitForSelector('#crop-editor:not(.hidden) #crop-map path.crop-run');
   assert.match(await page.textContent('#crop-summary'), /All \d+ trails/);
@@ -299,6 +324,8 @@ await step('crop: Escape closes the editor without changes, Show all restores ev
   await page.waitForFunction(() => /Trails\s*34/.test(document.querySelector('#facts').textContent));
   assert.match(await page.textContent('#crop-status'), /every trail/);
   assert.deepEqual(await page.evaluate(() => Object.keys(window.__fallLine.crops)), []);
+  await page.click('#usePublished');
+  await page.waitForFunction(() => /Trails\s*86/.test(document.querySelector('#facts').textContent));
 });
 
 await step('no console errors', async () => {

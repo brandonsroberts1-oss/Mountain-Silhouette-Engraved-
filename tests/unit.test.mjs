@@ -483,7 +483,7 @@ test('build-data turns OpenSkiMap downloads into an index and per-area files', (
   const fixture = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/synthetic-area.json'), 'utf8'));
   writeOpenSkiMapFixture(path.join(tmp, 'src'), fixture);
   // Tiny read chunks: features must be reassembled across chunk boundaries.
-  execFileSync('node', [path.join(ROOT, 'scripts/build-data.mjs'), '--source-dir', path.join(tmp, 'src'), '--out', path.join(tmp, 'out')], {
+  execFileSync('node', [path.join(ROOT, 'scripts/build-data.mjs'), '--source-dir', path.join(tmp, 'src'), '--out', path.join(tmp, 'out'), '--wikipedia', 'none'], {
     env: { ...process.env, BUILD_DATA_CHUNK: '97' },
     stdio: 'ignore',
   });
@@ -527,7 +527,7 @@ test('build-data retries a 524 and a cut-off download, and gives up on a 404', a
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${srv.address().port}`;
   const run = (url, extra = []) =>
-    promisify(execFile)('node', [path.join(ROOT, 'scripts/build-data.mjs'), '--source-base-url', url, '--download-dir', path.join(tmp, 'dl'), '--out', path.join(tmp, 'out'), ...extra], {
+    promisify(execFile)('node', [path.join(ROOT, 'scripts/build-data.mjs'), '--source-base-url', url, '--download-dir', path.join(tmp, 'dl'), '--out', path.join(tmp, 'out'), '--wikipedia', 'none', ...extra], {
       env: { ...process.env, BUILD_DATA_RETRY_WAITS: '0,0' },
     });
   try {
@@ -580,6 +580,7 @@ test('build-data falls back to the OpenSnowMap OSM extract when OpenSkiMap is do
         '--admin-url', `${s.base}/files/admin1.geojson`,
         '--download-dir', path.join(tmp, 'dl'),
         '--out', path.join(tmp, 'out'),
+        '--wikipedia', 'none',
       ],
       { env: { ...process.env, BUILD_DATA_RETRY_WAITS: '0' } }
     );
@@ -619,7 +620,7 @@ test('OpenSnowMap reader handles uncompressed XML read in tiny chunks', async ()
   try {
     await promisify(execFile)(
       'node',
-      [path.join(ROOT, 'scripts/build-data.mjs'), '--source', 'opensnowmap', '--opensnowmap-url', `${s.base}/files/planet_pistes.osm`, '--admin-url', 'none', '--download-dir', path.join(tmp, 'dl'), '--out', path.join(tmp, 'out')],
+      [path.join(ROOT, 'scripts/build-data.mjs'), '--source', 'opensnowmap', '--opensnowmap-url', `${s.base}/files/planet_pistes.osm`, '--admin-url', 'none', '--download-dir', path.join(tmp, 'dl'), '--out', path.join(tmp, 'out'), '--wikipedia', 'none'],
       { env: { ...process.env, BUILD_DATA_CHUNK: '61' } }
     );
     const { at, byName } = readIndex(path.join(tmp, 'out'));
@@ -664,6 +665,154 @@ test('cropped stats come from the kept trails, not the ski area totals', () => {
   const cropped = computeStats(area, model, dem, { cropped: true });
   assert.ok(cropped.summit < 9999 && cropped.base > 1, 'summit and base from the terrain under the kept trails');
   assert.deepEqual(cropped.centerLonLat, model.center);
+});
+
+test('Wikipedia infobox values parse as published', async () => {
+  const { parseHeight, parseTrails, parseLifts, parseInfobox } = await import('../scripts/data/wikipedia.mjs');
+  // Real infobox values (Killington, Jackson Hole, Whistler, Sugarbush, Thredbo, …).
+  const heights = [
+    ['{{nowrap|{{convert|4241|ft|abbr=on}} {{NAVD88}}<ref>{{cite web|x=1}}</ref>}}', [4241, 'ft']],
+    ["{{spaces|2}}''continuous''<br>{{spaces|2}}{{convert|4139|ft|abbr=on}}", [4139, 'ft']],
+    ['{{Plainlist|\n* Whistler: {{convert|2,182|m|ft}}\n* Blackcomb: {{convert|2284|m}}}}', [2284, 'm']],
+    ['4,083 ft (1,244 m)', [4083, 'ft']],
+    ['{{cvt|1,200|ft}}', [1200, 'ft']],
+    ['{{convert|2000|-|3000|m}}', [2000, 'm']],
+    ['?? m', null],
+    ['2750', null],
+  ];
+  for (const [v, want] of heights) assert.deepEqual(parseHeight(v), want, v);
+  assert.deepEqual(parseHeight('{{Plainlist|\n* Whistler: {{convert|675|m}}\n* Blackcomb: {{convert|653|m}}}}', 'min'), [653, 'm']);
+  const trails = [
+    ['111', 111], ['155 <br />[[File:x.svg|13px]] – 28% beginner', 155], ['>50', 50], ['{{ubl|300 total<ref>{{cite web|url=x}}</ref>}}', 300],
+    ['ca. 356 (760 km){{bulleted list|145 blue (275 km)|181 red}}', 356], ['[https://tamarackidaho.com/mountain-info 50]<br />– 17% novice', 50],
+    ['Over 100 trails', 100], ['20% beginner, 50% intermediate', null], ['', null],
+  ];
+  for (const [v, want] of trails) assert.equal(parseTrails(v)?.n ?? null, want, v);
+  assert.equal(parseTrails('>50').plus, true);
+  assert.equal(parseTrails('111').plus, false);
+  const lifts = [
+    ['16 [[chairlift|chairs]]: 5 high-speed quads, 6 fixed grip quads, 1 triple, 1 double, 3 surface lifts', 16],
+    ['19 lifts', 19], ['https://liftblog.com/killington-vt/', null], ['69', 69], ['5 total; 1 triple [[chairlift]], 4 [[surface lifts]]', 5],
+    ['1 [[Aerial tramway|tram]] - (100)<br>2 [[Gondola lift|gondolas]] - (8)<br>10 [[chairlift]]s<br>- 5 high-speed quads<br>- 4 fixed-grip quads<br> 2 magic carpet<br>1 rope tow', 16],
+    ['{{ubl|214 total|3 cable cars|10 [[Gondola lift|gondolas]]|76 [[chair lift]]s}}', 214],
+    ['4 chairs, 4 t-bars, 2 gondolas, 2 rope tows', 12], ['5 [[chairlift|chairs]], 2 [[surface lift]]s', 7],
+    ['7 [[chairlift]]s<br />- 3 hi-speed quad<br />- 2 fixed quad', 7], ['2 [[Chairlift]]s<br /> 1[[T-bar lift]]s<br />4 [[Ski tow]]s', 7],
+  ];
+  for (const [v, want] of lifts) assert.equal(parseLifts(v), want, v);
+  const sugarbush = parseInfobox(`{{Infobox ski area
+| name           = Sugarbush Resort
+| coordinates    = {{coord|44.135098|-72.885962}}
+| top_elevation  = {{convert|4083|ft|m}}
+| base_elevation = {{convert|1483|ft|m}}
+| vertical       = {{convert|2600|ft|m}}
+| skiable_area   = {{convert|484|acre|km2|abbr=on}}
+| number_trails  = 111
+| lift_system    = 16 [[chairlift|chairs]]: 5 high-speed quads, 6 fixed grip quads, 1 triple, 1 double, 3 surface lifts
+}}
+'''Sugarbush Resort''' is a ski resort…`);
+  assert.deepEqual(sugarbush, { name: 'Sugarbush Resort', top: [4083, 'ft'], base: [1483, 'ft'], vertical: [2600, 'ft'], trails: 111, lifts: 16 });
+  // Unitless top/base take the vertical's unit when the numbers agree (Eaglecrest).
+  assert.deepEqual(parseInfobox('{{Infobox ski area\n| vertical = {{cvt|1620|ft}}\n| top_elevation = 2750\n| base_elevation = 1130\n}}'), { name: null, top: [2750, 'ft'], base: [1130, 'ft'], vertical: [1620, 'ft'] });
+  assert.equal(parseInfobox('{{Infobox mountain|name=X}}'), null);
+});
+
+test('Wikipedia articles match ski areas by Wikidata ID, or by name nearby', async () => {
+  const { matchArticles, nameScore } = await import('../scripts/data/wikipedia.mjs');
+  const art = (title, lat, lon, wikidata = null) => ({ title, lat, lon, wikidata, stats: { name: title, trails: 1 } });
+  const articles = [art('Sugarbush Resort', 44.137, -72.907, 'Q7634969'), art('Mad River Glen', 44.202, -72.917), art('Snowmass (ski area)', 39.21, -106.95), art('Mount Snow', 42.959, -72.922, 'Q617699')];
+  const areas = new Map([
+    ['a', { name: 'Sugarbush Resort', lat: 44.12, lon: -72.9, wikidata: null }],
+    ['b', { name: 'Mad River Glen', lat: 44.2, lon: -72.92, wikidata: null }],
+    ['c', { name: 'Aspen Snowmass', lat: 39.2, lon: -106.95 }],
+    ['d', { name: 'Mount Snow', lat: 42.96, lon: -72.92, wikidata: 'Q123853037' }], // OSM's tag points elsewhere: the name still matches
+    ['e', { name: 'Sugarbush Resort', lat: 40.0, lon: -80.0 }], // same name, far away
+    ['f', { name: 'Glen Ellen', lat: 44.19, lon: -72.91 }], // nearby, different name
+    ['g', { name: 'Lincoln Peak', lat: 44.12, lon: -72.92, wikidata: 'Q7634969' }], // OSM tag names Sugarbush
+  ]);
+  const m = matchArticles(areas, articles);
+  assert.equal(m.get('a').title, 'Sugarbush Resort');
+  assert.equal(m.get('b').title, 'Mad River Glen', 'neighbouring resorts each get their own article');
+  assert.equal(m.get('c').title, 'Snowmass (ski area)');
+  assert.equal(m.get('d').title, 'Mount Snow');
+  assert.equal(m.get('g').title, 'Sugarbush Resort');
+  assert.ok(!m.has('e') && !m.has('f'));
+  assert.deepEqual(nameScore('Killington Resort', 'Killington Ski Resort'), [1, 1]);
+});
+
+/** A tiny stand-in for the Wikipedia API: embeddedin + page batches, or `fail` (503). */
+async function wikipediaMock(pages, { fail = false } = {}) {
+  const srv = http.createServer((req, res) => {
+    if (fail) return res.writeHead(503, { 'Retry-After': '0' }).end('down');
+    const q = new URL(req.url, 'http://x').searchParams;
+    if (q.get('list') === 'embeddedin') return res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ query: { embeddedin: pages.map((p, i) => ({ pageid: i + 1 })) } }));
+    const out = q.get('pageids').split('|').map(Number).map((id) => {
+      const p = pages[id - 1];
+      return { pageid: id, title: p.title, revisions: [{ slots: { main: { content: p.text } } }], coordinates: [{ lat: p.lat, lon: p.lon, primary: true }], pageprops: { wikibase_item: p.wikidata } };
+    });
+    res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ query: { pages: out } }));
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${srv.address().port}/w/api.php`, close: () => (srv.closeAllConnections(), srv.close()) };
+}
+
+test('build-data adds published stats from Wikipedia, and reuses the last copy when it is down', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fls-wiki-'));
+  const fixture = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/synthetic-area.json'), 'utf8'));
+  writeOpenSkiMapFixture(path.join(tmp, 'src'), fixture);
+  const [lon, lat] = fixture.area.center;
+  const wiki = await wikipediaMock([
+    { title: 'Test Peak Resort', lat: lat + 0.01, lon, wikidata: 'Q1', text: '{{Infobox ski area\n| top_elevation = {{convert|3600|ft|m}}\n| base_elevation = {{convert|1900|ft|m}}\n| number_trails = 86\n| lift_system = 19 lifts\n}}' },
+    { title: 'Elsewhere', lat: 10, lon: 10, wikidata: 'Q2', text: '{{Infobox ski area\n| number_trails = 5\n}}' },
+  ]);
+  const down = await wikipediaMock([], { fail: true });
+  const build = (out, api, extra = []) =>
+    promisify(execFile)('node', [path.join(ROOT, 'scripts/build-data.mjs'), '--source-dir', path.join(tmp, 'src'), '--out', path.join(tmp, out), '--wikipedia', api, ...extra], {
+      env: { ...process.env, WIKIPEDIA_PAUSE_MS: '0', WIKIPEDIA_RETRY_WAIT_MS: '0', WIKIPEDIA_TRIES: '2' },
+    });
+  const area = (out) => JSON.parse(fs.readFileSync(path.join(tmp, out, 'areas', `${fixture.area.id}.json`), 'utf8'));
+  try {
+    const first = await build('out1', wiki.url);
+    assert.match(first.stdout, /published stats: 1 of 2 ski areas/);
+    assert.deepEqual(area('out1').published, { source: 'Wikipedia', title: 'Test Peak Resort', top: [3600, 'ft'], base: [1900, 'ft'], trails: 86, lifts: 19 });
+    assert.ok(fs.existsSync(path.join(tmp, 'out1', 'wikipedia.json')));
+    assert.match(fs.readFileSync(path.join(tmp, 'out1', 'LICENSE.txt'), 'utf8'), /Wikipedia/);
+    const second = await build('out2', down.url, ['--previous', path.join(tmp, 'out1')]);
+    assert.match(second.stdout, /Wikipedia unavailable .* reusing 2 articles from the previous build/);
+    assert.deepEqual(area('out2').published, area('out1').published);
+    const third = await build('out3', down.url);
+    assert.match(third.stdout, /continuing without published stats/);
+    assert.equal(area('out3').published, undefined);
+  } finally {
+    wiki.close();
+    down.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('published figures replace map estimates and print exactly', () => {
+  const fixture = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/synthetic-area.json'), 'utf8'));
+  const model = buildModel(fixture.features);
+  const dem = { sample: (x, y) => 1000 + y * 0.1 };
+  const published = { source: 'Wikipedia', title: 'Sugarbush Resort', top: [4083, 'ft'], base: [1483, 'ft'], trails: 111, trailsPlus: true };
+  const area = { ...fixture.area, center: model.center, statistics: null, published };
+  const st = computeStats(area, model, dem);
+  assert.deepEqual(st.exact, { summit: [4083, 'ft'], base: [1483, 'ft'], vertical: [2600, 'ft'] }, 'vertical from top and base when not published');
+  assert.equal(st.trailCount, 111);
+  assert.equal(st.liftCount, model.lifts.length, 'lifts from the map when not published');
+  assert.deepEqual(st.published.fields, ['summit', 'base', 'vertical', 'trails']);
+  assert.equal(st.published.url, 'https://en.wikipedia.org/wiki/Sugarbush_Resort');
+  assert.ok(st.measured.trailCount < 111);
+  const off = computeStats(area, model, dem, { usePublished: false });
+  assert.equal(off.published, null);
+  assert.equal(off.trailCount, st.measured.trailCount);
+
+  const settings = { texts: { title: 'X' }, stats: { summit: true, base: true, vertical: true, trails: true }, overrides: {}, units: 'ft', convention: 'north_america' };
+  const values = (c) => Object.fromEntries(c.stats.map((x) => [x.id, `${x.value} ${x.unit}`.trim()]));
+  assert.deepEqual(values(buildContent(st, settings)), { summit: '4,083 FT', base: '1,483 FT', vertical: '2,600 FT', trails: '111+' });
+  assert.deepEqual(values(buildContent(st, { ...settings, units: 'm' })), { summit: '1,244 M', base: '452 M', vertical: '792 M', trails: '111+' });
+  // Typed numbers print as typed (no rounding to 10 ft), and vertical follows them.
+  assert.deepEqual(values(buildContent(st, { ...settings, overrides: { summit: '4,085', trails: '112' } })), { summit: '4,085 FT', base: '1,483 FT', vertical: '2,602 FT', trails: '112' });
+  assert.equal(values(buildContent(off, { ...settings, overrides: { summit: '3613' } })).summit, '3,613 FT');
 });
 
 test('bundled search ranks name matches, ignores accents and finds places', async () => {

@@ -2,7 +2,7 @@
 // user's edits.
 
 import * as icons from './render/icons.js';
-import { FT_PER_M, elevationParts, formatCoords, difficultyInfo, placeLabel, withCommas } from './format.js';
+import { heightParts, formatCoords, difficultyInfo, placeLabel, withCommas } from './format.js';
 
 export const STAT_DEFS = [
   { id: 'summit', label: 'Summit' },
@@ -25,11 +25,47 @@ function parseNum(s) {
   return Number.isFinite(n) ? n : null;
 }
 
-/** Elevation override (typed in display units) → metres. */
-function elevOverride(s, units) {
-  const n = parseNum(s);
-  if (n == null) return null;
-  return units === 'm' ? n : n / FT_PER_M;
+const toM = ([v, u]) => (u === 'ft' ? v * 0.3048 : v);
+
+/**
+ * Summit, base and vertical as { m, exact } after the user's overrides.
+ * Typed numbers and published figures are exact ([value, unit]) and print as
+ * given; only terrain estimates get rounded. Vertical: typed, else published
+ * (unless summit or base was typed), else summit minus base, exact when both
+ * are exact in the same unit.
+ */
+export function heights(stats, overrides = {}, units = 'ft') {
+  const unit = units === 'm' ? 'm' : 'ft';
+  const ex = stats?.exact || {};
+  const typed = (k) => {
+    const n = parseNum(overrides[k]);
+    return n == null ? null : [n, unit];
+  };
+  const summitEx = typed('summit') || ex.summit || null;
+  const baseEx = typed('base') || ex.base || null;
+  const summit = summitEx ? toM(summitEx) : stats?.summit ?? null;
+  const base = baseEx ? toM(baseEx) : stats?.base ?? null;
+  let vertEx = typed('vertical') || (!typed('summit') && !typed('base') ? ex.vertical || null : null);
+  if (!vertEx && summitEx && baseEx && summitEx[1] === baseEx[1]) vertEx = [summitEx[0] - baseEx[0], summitEx[1]];
+  const vertical = vertEx ? toM(vertEx) : summit != null && base != null ? summit - base : null;
+  return { summit: { m: summit, exact: summitEx }, base: { m: base, exact: baseEx }, vertical: { m: vertical, exact: vertEx } };
+}
+
+/** Display strings for the stats (no overrides): facts panel and override placeholders. */
+export function statTexts(stats, units) {
+  if (!stats) return {};
+  const h = heights(stats, {}, units);
+  const fmt = (x) => {
+    const p = heightParts(x.m, x.exact, units);
+    return p.unit ? `${p.value} ${p.unit.toLowerCase()}` : p.value;
+  };
+  return {
+    summit: fmt(h.summit),
+    base: fmt(h.base),
+    vertical: fmt(h.vertical),
+    trails: `${withCommas(stats.trailCount)}${stats.trailsPlus ? '+' : ''}`,
+    lifts: withCommas(stats.liftCount),
+  };
 }
 
 /** Defaults for editable fields given a loaded area. */
@@ -50,10 +86,10 @@ export function defaultTexts(area, stats) {
 export function buildContent(stats, s) {
   const units = s.units;
   const ov = s.overrides || {};
-  const summitM = elevOverride(ov.summit, units) ?? stats?.summit;
-  const baseM = elevOverride(ov.base, units) ?? stats?.base;
-  const vertM = elevOverride(ov.vertical, units) ?? (summitM != null && baseM != null ? summitM - baseM : null);
-  const trails = parseNum(ov.trails) ?? stats?.trailCount;
+  const h = heights(stats, ov, units);
+  const trailsTyped = parseNum(ov.trails);
+  const trails = trailsTyped ?? stats?.trailCount;
+  const trailsPlus = trailsTyped == null && !!stats?.trailsPlus;
   const lifts = parseNum(ov.lifts) ?? stats?.liftCount;
   const diffKey = ov.difficulty || stats?.maxDifficulty || 'advanced';
   const diff = difficultyInfo(diffKey, s.convention);
@@ -61,19 +97,19 @@ export function buildContent(stats, s) {
 
   const defs = {
     summit: () => {
-      const p = elevationParts(summitM, units);
+      const p = heightParts(h.summit.m, h.summit.exact, units);
       return { icon: icons.peak, value: p.value, unit: p.unit, label: 'Summit', inline: `${p.value} ${p.unit} summit` };
     },
     base: () => {
-      const p = elevationParts(baseM, units);
+      const p = heightParts(h.base.m, h.base.exact, units);
       return { icon: icons.lodge, value: p.value, unit: p.unit, label: 'Base', inline: `${p.value} ${p.unit} base` };
     },
     vertical: () => {
-      const p = elevationParts(vertM, units);
+      const p = heightParts(h.vertical.m, h.vertical.exact, units);
       return { icon: icons.vertical, value: p.value, unit: p.unit, label: 'Vertical', inline: `${p.value} ${p.unit} vertical` };
     },
     trails: () => {
-      const v = trails != null ? withCommas(trails) : '—';
+      const v = trails != null ? `${withCommas(trails)}${trailsPlus ? '+' : ''}` : '—';
       return { icon: icons.tracks, value: v, unit: '', label: 'Trails', inline: `${v} trails` };
     },
     lifts: () => {

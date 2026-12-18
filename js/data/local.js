@@ -103,7 +103,8 @@ export async function fetchLocalArea(area, { signal } = {}) {
   if (!entry) return null;
   const data = await fetchWithTimeout(new URL(`areas/${encodeURIComponent(entry.id)}.json`, BASE).href, { kind: 'api', signal });
   return {
-    area: entry,
+    // Published figures (from Wikipedia) when the build found the resort's article.
+    area: { ...entry, published: data.published || null },
     runs: data.runs.map((r) => ({ name: r.n, difficulty: r.d, coords: r.c })),
     lifts: data.lifts.map((l) => ({ name: l.n, type: l.t, coords: l.c })),
     source: `bundled ${indexMeta.sourceName} data`,

@@ -258,14 +258,14 @@ export async function readOpenSnowMap(file, { only = null } = {}) {
       } else {
         // Outlines and untagged route members; resolved once relations are in.
         ways.set(w.id, coords);
-        if (t.landuse === 'winter_sports' && closed) polys.push({ key: `w${w.id}`, name: label(t, 'name'), rings: [coords] });
+        if (t.landuse === 'winter_sports' && closed) polys.push({ key: `w${w.id}`, name: label(t, 'name'), wikidata: t.wikidata || null, rings: [coords] });
       }
     },
     onRelation(r) {
       const t = r.tags;
       if (dead(t)) return;
-      if (t.site === 'piste') sites.push({ id: r.id, name: label(t, 'name'), web: t.website || '', members: r.members });
-      else if (t.landuse === 'winter_sports') multipolygons.push({ id: r.id, name: label(t, 'name'), outer: r.members.filter((m) => m.type === 'way' && m.role !== 'inner').map((m) => m.ref) });
+      if (t.site === 'piste') sites.push({ id: r.id, name: label(t, 'name'), web: t.website || '', wikidata: t.wikidata || null, members: r.members });
+      else if (t.landuse === 'winter_sports') multipolygons.push({ id: r.id, name: label(t, 'name'), wikidata: t.wikidata || null, outer: r.members.filter((m) => m.type === 'way' && m.role !== 'inner').map((m) => m.ref) });
       else if (downhill(t)) routes.push({ name: label(t, 'piste:name', 'name'), difficulty: t['piste:difficulty'] || null, ways: r.members.filter((m) => m.type === 'way').map((m) => m.ref) });
     },
   });
@@ -285,7 +285,7 @@ export async function readOpenSnowMap(file, { only = null } = {}) {
   }
   for (const mp of multipolygons) {
     const rings = assembleRings(mp.outer.map((id) => ways.get(id)).filter(Boolean));
-    if (rings.length) polys.push({ key: `r${mp.id}`, name: mp.name, rings });
+    if (rings.length) polys.push({ key: `r${mp.id}`, name: mp.name, wikidata: mp.wikidata, rings });
   }
   for (const p of polys) p.bbox = bboxOf(p.rings);
   const polyByKey = new Map(polys.map((p) => [p.key, p]));
@@ -296,7 +296,7 @@ export async function readOpenSnowMap(file, { only = null } = {}) {
   const owner = new Map(); // outline key -> area id
   for (const s of sites) {
     if (!s.name) continue;
-    const e = { id: `osm-r${s.id}`, name: s.name, web: s.web, runs: new Set(), lifts: new Set(), outlines: [] };
+    const e = { id: `osm-r${s.id}`, name: s.name, web: s.web, wikidata: s.wikidata, runs: new Set(), lifts: new Set(), outlines: [] };
     for (const m of s.members) {
       if (m.type === 'way' && pistes.has(m.ref)) e.runs.add(m.ref);
       else if (m.type === 'way' && lifts.has(m.ref)) e.lifts.add(m.ref);
@@ -320,7 +320,7 @@ export async function readOpenSnowMap(file, { only = null } = {}) {
       owner.set(p.key, site.e.id);
       continue;
     }
-    const e = { id: `osm-${p.key}`, name: p.name, web: '', runs: new Set(), lifts: new Set(), outlines: [p] };
+    const e = { id: `osm-${p.key}`, name: p.name, web: '', wikidata: p.wikidata, runs: new Set(), lifts: new Set(), outlines: [p] };
     owner.set(p.key, e.id);
     entries.set(e.id, e);
   }
@@ -353,7 +353,7 @@ export async function readOpenSnowMap(file, { only = null } = {}) {
     }
     if (!runs.length && !areaRuns.length) continue;
     const c = e.outlines.length ? bboxCenter(e.outlines.flatMap((p) => p.rings)) : bboxCenter([...e.runs].map((id) => pistes.get(id).c));
-    areas.set(e.id, { id: e.id, name: e.name, lon: r5(c[0]), lat: r5(c[1]), locality: '', region: '', country: '', cc: '', conv: '', minE: null, maxE: null, web: e.web });
+    areas.set(e.id, { id: e.id, name: e.name, lon: r5(c[0]), lat: r5(c[1]), locality: '', region: '', country: '', cc: '', conv: '', minE: null, maxE: null, web: e.web, wikidata: e.wikidata || null });
     buckets.set(e.id, { runs, areaRuns, lifts: lf });
   }
   console.log(`ski areas with runs: ${areas.size} (${((Date.now() - t0) / 1000).toFixed(0)} s)`);

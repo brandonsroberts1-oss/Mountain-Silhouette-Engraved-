@@ -78,6 +78,24 @@ export function elevationParts(m, units) {
   return { value: withCommas(round(m * FT_PER_M, 10)), unit: 'FT' };
 }
 
+/**
+ * A height for display. Published or typed values ([value, 'ft' | 'm']) print
+ * exactly, converted to the display unit only when it differs; terrain
+ * estimates (metres) are rounded as elevationParts does.
+ */
+export function heightParts(m, exact, units) {
+  if (!exact) return elevationParts(m, units);
+  const want = units === 'm' ? 'm' : 'ft';
+  const [v, u] = exact;
+  const value = u === want ? v : want === 'm' ? v / FT_PER_M : v * FT_PER_M;
+  return { value: withCommas(value), unit: want.toUpperCase() };
+}
+
+export function formatHeight(m, exact, units) {
+  const p = heightParts(m, exact, units);
+  return p.unit ? `${p.value} ${p.unit}` : p.value;
+}
+
 export function formatElevation(m, units) {
   const p = elevationParts(m, units);
   return p.unit ? `${p.value} ${p.unit}` : p.value;

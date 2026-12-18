@@ -52,23 +52,27 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: _data
-          key: trail-data-v1-${{ steps.week.outputs.key }}${{ inputs.refresh && format('-{0}', github.run_id) || '' }}
-          restore-keys: trail-data-v1-
+          # v2: area files carry published (Wikipedia) stats. v1 copies still serve as a fallback.
+          key: trail-data-v2-${{ steps.week.outputs.key }}${{ inputs.refresh && format('-{0}', github.run_id) || '' }}
+          restore-keys: |
+            trail-data-v2-
+            trail-data-v1-
       - name: Build trail data
         id: build-data
         if: steps.data-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         run: |
-          node --max-old-space-size=6144 scripts/build-data.mjs --out _data_new --download-dir "$RUNNER_TEMP/trail-data"
+          node --max-old-space-size=6144 scripts/build-data.mjs --out _data_new --download-dir "$RUNNER_TEMP/trail-data" --previous _data
           rm -rf _data && mv _data_new _data
           echo "source=$(node -p "require('./_data/index.json').sourceName")" >> "$GITHUB_OUTPUT"
-      # Only OpenSkiMap data counts as this week's copy; fallback data is saved
-      # under a key the next run restores but doesn't stop at.
+          echo "wiki=$([ -f _data/wikipedia.json ] && echo yes || echo no)" >> "$GITHUB_OUTPUT"
+      # Only OpenSkiMap data with Wikipedia stats counts as this week's copy;
+      # anything less is saved under a key the next run restores but doesn't stop at.
       - if: steps.build-data.outcome == 'success'
         uses: actions/cache/save@v4
         with:
           path: _data
-          key: ${{ steps.build-data.outputs.source == 'OpenSkiMap' && steps.data-cache.outputs.cache-primary-key || format('trail-data-v1-fallback-{0}', github.run_id) }}
+          key: ${{ steps.build-data.outputs.source == 'OpenSkiMap' && steps.build-data.outputs.wiki == 'yes' && steps.data-cache.outputs.cache-primary-key || format('trail-data-v2-fallback-{0}', github.run_id) }}
       - name: Assemble site
         id: assemble
         run: |
@@ -91,7 +95,7 @@ jobs:
           path: _site
       - name: Data summary
         if: steps.assemble.outputs.data == 'yes'
-        run: node scripts/data-summary.mjs _site/data "Jackson Hole,Mount Snow,Vail,Whistler,Zermatt,Niseko"
+        run: node scripts/data-summary.mjs _site/data "Sugarbush,Jackson Hole,Mount Snow,Killington,Vail,Whistler,Zermatt,Niseko"
 
   deploy:
     needs: build

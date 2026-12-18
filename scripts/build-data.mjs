@@ -15,6 +15,8 @@
 //   --source auto|openskimap|opensnowmap
 //   --download-dir DIR   where downloads are kept (default: OS temp dir)
 //   --source-base-url URL, --opensnowmap-url URL, --admin-url URL|none   (override sources)
+//   --wikipedia URL|none   Wikipedia API for published resort stats (default: English Wikipedia)
+//   --previous DIR         an earlier build, whose Wikipedia stats are reused if Wikipedia is unreachable
 //
 // Data © OpenStreetMap contributors (ODbL).
 
@@ -25,6 +27,7 @@ import { norm, download, conventionFor } from './data/common.mjs';
 import * as openskimap from './data/openskimap.mjs';
 import * as opensnowmap from './data/opensnowmap.mjs';
 import * as places from './data/places.mjs';
+import * as wikipedia from './data/wikipedia.mjs';
 
 const args = Object.fromEntries(
   process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith('--') ? [...acc, [a.slice(2), all[i + 1] && !all[i + 1].startsWith('--') ? all[i + 1] : true]] : acc), [])
@@ -37,6 +40,8 @@ const ADMIN_URL = args['admin-url'] || places.DEFAULT_URL;
 const SOURCE_DIR = args['source-dir'] ? path.resolve(args['source-dir']) : null;
 const DOWNLOAD_DIR = path.resolve(args['download-dir'] || path.join(os.tmpdir(), 'trail-data-downloads'));
 const ONLY = args.only ? String(args.only).split(',').map((s) => norm(s)).filter(Boolean) : null;
+const WIKIPEDIA = args.wikipedia || 'https://en.wikipedia.org/w/api.php';
+const PREVIOUS = args.previous ? path.resolve(args.previous) : null;
 
 async function fromOpenSkiMap() {
   let files;
@@ -72,7 +77,40 @@ async function fromOpenSnowMap() {
   return { ...data, source: opensnowmap.SOURCE };
 }
 
-function write({ areas, buckets, source }, t0) {
+/**
+ * Published summit/base/vertical/trail/lift figures from Wikipedia, added to
+ * matching areas as `published`. Optional: if Wikipedia can't be reached, the
+ * previous build's copy is used, and failing that the build goes on without.
+ */
+async function addPublishedStats(data) {
+  if (WIKIPEDIA === 'none') return null;
+  let articles = null;
+  try {
+    articles = await wikipedia.fetchInfoboxArticles({ api: WIKIPEDIA });
+  } catch (err) {
+    const prev = PREVIOUS && path.join(PREVIOUS, 'wikipedia.json');
+    if (prev && fs.existsSync(prev)) {
+      articles = JSON.parse(fs.readFileSync(prev, 'utf8')).articles;
+      console.log(`Wikipedia unavailable (${err.message}); reusing ${articles.length} articles from the previous build`);
+    } else {
+      console.log(`Wikipedia unavailable (${err.message}); continuing without published stats`);
+      return null;
+    }
+  }
+  const matches = wikipedia.matchArticles(data.areas, articles);
+  let n = 0;
+  for (const [id, article] of matches) {
+    const published = wikipedia.publishedStats(article);
+    if (published) {
+      data.areas.get(id).published = published;
+      n++;
+    }
+  }
+  console.log(`published stats: ${n} of ${data.areas.size} ski areas`);
+  return articles;
+}
+
+function write({ areas, buckets, source, articles }, t0) {
   fs.rmSync(OUT, { recursive: true, force: true });
   fs.mkdirSync(path.join(OUT, 'areas'), { recursive: true });
   const index = [];
@@ -81,7 +119,8 @@ function write({ areas, buckets, source }, t0) {
     const runs = b.runs.length ? b.runs : b.areaRuns;
     if (!runs.length) continue;
     const a = areas.get(id);
-    const body = `{"v":1,"id":${JSON.stringify(id)},"runs":[${runs.join(',')}],"lifts":[${b.lifts.join(',')}]}`;
+    const published = a.published ? `"published":${JSON.stringify(a.published)},` : '';
+    const body = `{"v":1,"id":${JSON.stringify(id)},${published}"runs":[${runs.join(',')}],"lifts":[${b.lifts.join(',')}]}`;
     fs.writeFileSync(path.join(OUT, 'areas', `${id}.json`), body);
     bytes += body.length;
     // [id, name, lon, lat, locality, region, country, cc, convention, minE, maxE, runs, lifts, website]
@@ -98,11 +137,15 @@ function write({ areas, buckets, source }, t0) {
     areas: index,
   };
   fs.writeFileSync(path.join(OUT, 'index.json'), JSON.stringify(meta));
+  // Kept with the data so the next build can fall back on it.
+  if (articles) fs.writeFileSync(path.join(OUT, 'wikipedia.json'), JSON.stringify({ fetched: new Date().toISOString(), articles }));
   fs.writeFileSync(
     path.join(OUT, 'LICENSE.txt'),
     source.license +
       'OpenStreetMap data © OpenStreetMap contributors, available under the Open Database License (ODbL):\n' +
-      'https://www.openstreetmap.org/copyright\n'
+      'https://www.openstreetmap.org/copyright\n\n' +
+      'Published summit, base, vertical, trail and lift figures ("published") are taken from English Wikipedia\n' +
+      'infoboxes (https://en.wikipedia.org), text available under CC BY-SA 4.0; each area names its article.\n'
   );
   console.log(`wrote ${index.length} ski areas from ${source.name}, ${(bytes / 1e6).toFixed(1)} MB of trail data to ${OUT} in ${((Date.now() - t0) / 1000).toFixed(0)} s`);
   if (!index.length) throw new Error('No ski areas with downhill runs were produced');
@@ -123,6 +166,7 @@ async function main() {
       data = await fromOpenSnowMap();
     }
   }
+  data.articles = await addPublishedStats(data);
   write(data, t0);
 }
 

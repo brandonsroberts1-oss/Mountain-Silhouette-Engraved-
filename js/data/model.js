@@ -100,12 +100,28 @@ export function groupTrails(runs, minUnnamedLength = 250) {
   return [...named.values(), ...unnamed];
 }
 
+const heightToM = ([v, u]) => (u === 'ft' ? v * 0.3048 : v);
+
+/** Wikipedia article URL for a title. */
+export const wikipediaUrl = (title) => `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+
 /**
- * Stats printed on the design. With `cropped`, the ski area's published
- * elevations and centre describe more than what's drawn, so summit, base and
- * centre come from the kept runs and lifts instead.
+ * Stats printed on the design.
+ *
+ * Measured values come from the map: summit and base from OpenSkiMap's run
+ * elevations or the terrain under the runs and lifts, trails by grouping
+ * OpenStreetMap segments by name. With `usePublished` and published figures
+ * on the area (the resort's Wikipedia infobox), those replace summit, base,
+ * vertical, trail and lift counts; `exact` keeps them as [value, unit] so they
+ * print as published (4,083 ft, not a rounded conversion). `measured` always
+ * holds the map values for comparison.
+ *
+ * With `cropped`, OpenSkiMap's elevations and the area centre describe more
+ * than what's drawn, so measured summit, base and centre come from the kept
+ * runs and lifts instead. Published figures still apply: they belong to the
+ * named resort.
  */
-export function computeStats(area, model, dem, { cropped = false } = {}) {
+export function computeStats(area, model, dem, { cropped = false, usePublished = true } = {}) {
   const trails = groupTrails(model.runs);
   const byClass = { easy: 0, intermediate: 0, advanced: 0, expert: 0, other: 0 };
   let maxDifficulty = null;
@@ -125,8 +141,25 @@ export function computeStats(area, model, dem, { cropped = false } = {}) {
     }
   }
   const st = (!cropped && area.statistics) || {};
-  const summit = Number.isFinite(st.maxElevation) ? st.maxElevation : top.z;
-  const baseElev = Number.isFinite(st.minElevation) ? st.minElevation : base.z;
+  const measured = {
+    summit: Number.isFinite(st.maxElevation) ? st.maxElevation : top.z,
+    base: Number.isFinite(st.minElevation) ? st.minElevation : base.z,
+    trailCount: trails.length,
+    liftCount: model.lifts.length,
+  };
+  measured.vertical = measured.summit - measured.base;
+
+  const pub = usePublished ? area.published : null;
+  const exact = {};
+  if (pub?.top) exact.summit = pub.top;
+  if (pub?.base) exact.base = pub.base;
+  if (pub?.vertical) exact.vertical = pub.vertical;
+  else if (exact.summit && exact.base && exact.summit[1] === exact.base[1]) exact.vertical = [exact.summit[0] - exact.base[0], exact.summit[1]];
+  const summit = exact.summit ? heightToM(exact.summit) : measured.summit;
+  const baseElev = exact.base ? heightToM(exact.base) : measured.base;
+  const publishedFields = ['summit', 'base', 'vertical'].filter((k) => exact[k]);
+  if (pub?.trails) publishedFields.push('trails');
+  if (pub?.lifts) publishedFields.push('lifts');
 
   const totalKm = model.runs.reduce((a, r) => a + polylineLength(r.pts), 0) / 1000;
   const named = trails.filter((t) => t.name).map((t) => t.name).sort((a, b) => a.localeCompare(b));
@@ -134,9 +167,13 @@ export function computeStats(area, model, dem, { cropped = false } = {}) {
   return {
     summit,
     base: baseElev,
-    vertical: summit - baseElev,
-    trailCount: trails.length,
-    liftCount: model.lifts.length,
+    vertical: exact.vertical ? heightToM(exact.vertical) : summit - baseElev,
+    trailCount: pub?.trails || measured.trailCount,
+    trailsPlus: !!(pub?.trails && pub.trailsPlus),
+    liftCount: pub?.lifts || measured.liftCount,
+    exact,
+    measured,
+    published: publishedFields.length ? { title: pub.title, url: wikipediaUrl(pub.title), fields: publishedFields } : null,
     maxDifficulty,
     byClass,
     totalKm,

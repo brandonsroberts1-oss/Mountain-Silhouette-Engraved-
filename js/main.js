@@ -8,14 +8,13 @@ import { buildScene, uphillBearing } from './render/scene.js';
 import { composeDesign } from './render/compose.js';
 import { TEMPLATES, getTemplate } from './render/templates.js';
 import { buildSvg, MATERIALS, usedLayers } from './render/svg.js';
-import { buildContent, defaultTexts, STAT_DEFS } from './content.js';
+import { buildContent, defaultTexts, statTexts, STAT_DEFS } from './content.js';
+import { computeStats } from './data/model.js';
 import { FONTS, TITLE_FONT_IDS, BODY_FONT_IDS, BOLD_FOR, loadFont, browserLoader } from './fonts.js';
-import {
-  formatElevation, formatCoords, difficultyInfo, slugify, DIFFICULTY_ORDER, placeLabel, FT_PER_M, withCommas,
-} from './format.js';
+import { formatCoords, difficultyInfo, slugify, DIFFICULTY_ORDER, placeLabel } from './format.js';
 
 // Shown in the footer so a stale cached copy is easy to spot.
-export const APP_VERSION = '1.6.0';
+export const APP_VERSION = '1.7.0';
 
 const QUICK_PICKS = ['Mount Snow', 'Killington', 'Stowe', 'Vail', 'Jackson Hole', 'Whistler Blackcomb', 'Zermatt', 'Niseko'];
 const STORAGE_KEY = 'fall-line-studio:v2';
@@ -35,6 +34,8 @@ const DEFAULTS = {
   showSerial: true,
   coordStyle: 'decimal',
   coordSource: 'center',
+  // Published resort figures (Wikipedia) over map estimates, when the data has them.
+  usePublished: true,
   export: { lineWidth: 0.25, colorMode: 'layers', layerByDifficulty: false, includeCut: false },
   material: 'slate',
 };
@@ -85,6 +86,7 @@ const MAX_SAVED_CROPS = 40;
 let current = null; // { area, features, crop, model, dem, stats, autoAzimuth, texts, overrides, convention, highlight }
 let sceneCache = { key: '', scene: null };
 let lastDoc = null;
+let lastContent = null;
 let searchCtl = null;
 let loadCtl = null;
 let cropCtl = null;
@@ -205,6 +207,7 @@ async function renderNow() {
   const fonts = await ensureFonts();
   const scene = getScene();
   const content = buildContent(current.stats, contentSettings());
+  lastContent = content;
   if (settings.view.mode === 'map') content.northAngle = -viewParams().azimuth;
   const doc = composeDesign({
     template: tpl,
@@ -413,6 +416,7 @@ async function selectArea(area) {
       signal: ctl.signal,
       onProgress: (m) => ctl === loadCtl && setBusy(m, { cancellable: true }),
       cropFor: (a) => crops[cropKey(a)] || null,
+      usePublished: settings.usePublished,
     });
     current = {
       ...data,
@@ -425,7 +429,8 @@ async function selectArea(area) {
     sceneCache = { key: '', scene: null };
     settings.view.azimuthOffset = 0;
     setStatus(
-      `Loaded ${data.model.runs.length} trails and ${data.model.lifts.length} lifts from ${data.features.source}.` +
+      `Loaded the trail map (${data.model.runs.length} trails, ${data.model.lifts.length} lifts) from ${data.features.source}.` +
+        (data.stats.published ? ' Stats: published figures from Wikipedia.' : '') +
         (data.crop ? ' Your saved crop is applied (Edit crop… to change it).' : '')
     );
     hydrateAreaControls();
@@ -470,7 +475,7 @@ async function applyCrop(ring) {
   cropCtl = ctl;
   setBusy(ring ? 'Cropping trails…' : 'Restoring all trails…');
   try {
-    const built = await buildArea(target.area, target.features, { crop: ring, signal: ctl.signal });
+    const built = await buildArea(target.area, target.features, { crop: ring, usePublished: settings.usePublished, signal: ctl.signal });
     if (current !== target) return;
     Object.assign(current, built, { autoAzimuth: uphillBearing(built.model, built.dem) });
     if (current.highlight && !built.stats.trailNames.includes(current.highlight)) current.highlight = '';
@@ -698,6 +703,14 @@ function wireControls() {
       schedule();
     }
   });
+  $('usePublished').addEventListener('change', (e) => {
+    settings.usePublished = e.target.checked;
+    if (!current) return save();
+    current.stats = computeStats(current.area, current.model, current.dem, { cropped: !!current.crop, usePublished: settings.usePublished });
+    hydrateAreaControls();
+    syncStatInputs();
+    schedule();
+  });
   $('units').addEventListener('change', () => {
     if (current) {
       for (const k of ['summit', 'base', 'vertical']) current.overrides[k] = '';
@@ -757,6 +770,7 @@ function syncControls() {
   updateAzimuthLabel();
 
   document.querySelectorAll('[data-stat]').forEach((el) => (el.checked = !!settings.stats[el.dataset.stat]));
+  $('usePublished').checked = !!settings.usePublished;
   syncStatInputs();
   syncVisibility();
 }
@@ -787,15 +801,7 @@ function hydrateAreaControls() {
 
 function syncStatInputs() {
   const st = current ? current.stats : null;
-  const unitsLabel = settings.units === 'm' ? 'm' : 'ft';
-  const elev = (m) => (m == null ? '' : `${withCommas(settings.units === 'm' ? m : Math.round((m * FT_PER_M) / 10) * 10)} ${unitsLabel}`);
-  const auto = {
-    summit: st ? elev(st.summit) : '',
-    base: st ? elev(st.base) : '',
-    vertical: st ? elev(st.summit - st.base) : '',
-    trails: st ? String(st.trailCount) : '',
-    lifts: st ? String(st.liftCount) : '',
-  };
+  const auto = statTexts(st, settings.units);
   document.querySelectorAll('[data-override]').forEach((el) => {
     const id = el.dataset.override;
     if (el.tagName === 'SELECT') {
@@ -812,25 +818,29 @@ function syncStatInputs() {
 function renderFacts() {
   const box = $('facts');
   box.innerHTML = '';
+  renderStatsSource();
   if (!current) return;
   const { stats, area } = current;
-  const units = settings.units;
   const conv = current.convention;
+  const t = statTexts(stats, settings.units);
   const c = formatCoords(stats.centerLonLat[1], stats.centerLonLat[0], 'decimal');
   const sym = { easy: '●', intermediate: '■', advanced: '◆', expert: '◆◆' };
-  const breakdown = Object.entries(sym)
-    .filter(([k]) => stats.byClass[k])
-    .map(([k, s]) => `${s} ${stats.byClass[k]}`)
-    .join('  ');
+  // The difficulty breakdown counts map trails, so it only fits a map trail count.
+  const breakdown = stats.published?.fields.includes('trails')
+    ? ''
+    : Object.entries(sym)
+        .filter(([k]) => stats.byClass[k])
+        .map(([k, s]) => `${s} ${stats.byClass[k]}`)
+        .join('  ');
   const facts = [
     ['Location', [area.place?.locality, placeLabel(area.place)].filter(Boolean).join(' · ') || '—'],
     ['Coordinates', `${c.lat}, ${c.lon}`],
-    ['Summit', formatElevation(stats.summit, units)],
-    ['Base', formatElevation(stats.base, units)],
-    ['Vertical', formatElevation(stats.summit - stats.base, units)],
-    ['Trails', `${stats.trailCount}${breakdown ? ` <span class="sym">(${breakdown})</span>` : ''}`],
+    ['Summit', t.summit.toUpperCase()],
+    ['Base', t.base.toUpperCase()],
+    ['Vertical', t.vertical.toUpperCase()],
+    ['Trails', `${t.trails}${breakdown ? ` <span class="sym">(${breakdown})</span>` : ''}`],
     ['Max difficulty', stats.maxDifficulty ? difficultyInfo(stats.maxDifficulty, conv).short : '—'],
-    ['Lifts', String(stats.liftCount)],
+    ['Lifts', t.lifts],
     ['Trail length', `${stats.totalKm.toFixed(1)} km`],
   ];
   for (const [k, v] of facts) {
@@ -838,6 +848,34 @@ function renderFacts() {
     d.className = 'fact';
     d.innerHTML = `<small>${k}</small><b>${v}</b>`;
     box.append(d);
+  }
+}
+
+/** Where the numbers come from, and what the map alone would say. */
+function renderStatsSource() {
+  const el = $('stats-source');
+  el.replaceChildren();
+  if (!current) {
+    el.textContent = 'Published resort figures are used where available; otherwise values are estimated from OpenStreetMap and terrain data.';
+    return;
+  }
+  const { stats, area } = current;
+  const NAMES = { summit: 'summit', base: 'base', vertical: 'vertical', trails: 'trail count', lifts: 'lift count' };
+  const m = statTexts({ ...stats.measured, exact: {}, trailsPlus: false }, settings.units);
+  const estimate = `Map estimate: ${m.summit} summit, ${m.base} base, ${m.trails} trails, ${m.lifts} lifts.`;
+  if (stats.published) {
+    const a = Object.assign(document.createElement('a'), { href: stats.published.url, target: '_blank', rel: 'noopener', textContent: stats.published.title });
+    const fields = stats.published.fields.map((f) => NAMES[f]);
+    const missing = Object.keys(NAMES).filter((f) => !stats.published.fields.includes(f) && f !== 'vertical').map((f) => NAMES[f]);
+    el.append(
+      'Published figures (',
+      fields.join(', '),
+      ') from Wikipedia: ',
+      a,
+      `. ${missing.length ? `${missing[0][0].toUpperCase()}${missing.join(', ').slice(1)} from map data. ` : ''}${estimate}`
+    );
+  } else {
+    el.textContent = `${area.published && !settings.usePublished ? 'Using map estimates (published figures are switched off).' : "No published figures found for this resort, so these are estimates from OpenStreetMap and terrain data. Check the resort's website and type the official numbers into the boxes."}`;
   }
 }
 
@@ -866,4 +904,4 @@ if (boot.lastArea) {
 }
 
 // Exposed for automated tests.
-window.__fallLine = { settings, crops, get current() { return current; }, get doc() { return lastDoc; }, selectArea, schedule, applyCrop };
+window.__fallLine = { settings, crops, get current() { return current; }, get doc() { return lastDoc; }, get content() { return lastContent; }, selectArea, schedule, applyCrop };

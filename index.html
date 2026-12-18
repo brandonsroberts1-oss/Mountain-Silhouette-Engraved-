@@ -148,7 +148,9 @@
 
       <section class="card" id="sec-stats">
         <h2>5 · Stats</h2>
-        <p class="hint">Values come from OpenStreetMap and terrain data. Tick what to print; type in a box to override (e.g. the resort's advertised trail count).</p>
+        <label class="check"><input type="checkbox" id="usePublished" /> Use the resort's published figures (from Wikipedia) when available</label>
+        <p class="hint" id="stats-source"></p>
+        <p class="hint">Tick what to print; type in a box to override. Typed and published numbers print exactly as given.</p>
         <div class="stat-grid" id="stat-grid"></div>
         <div class="row">
           <label class="field">Units

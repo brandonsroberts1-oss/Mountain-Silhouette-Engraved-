@@ -35,7 +35,7 @@ export async function search(query, { signal } = {}) {
  * onProgress(message) is called as steps complete. cropFor(area), if given,
  * returns a saved crop ring for the loaded area (or null).
  */
-export async function loadArea(area, { signal, onProgress = () => {}, cropFor = () => null } = {}) {
+export async function loadArea(area, { signal, onProgress = () => {}, cropFor = () => null, usePublished = true } = {}) {
   if (area.source === 'openskimap' && area.partial) {
     try {
       area = { ...(await getSkiArea(area.id, { signal })), partial: false };
@@ -82,7 +82,7 @@ export async function loadArea(area, { signal, onProgress = () => {}, cropFor = 
     throw new Error(`no trail data could be loaded (${notes.join(' · ')})`);
   }
 
-  const built = await buildArea(area, features, { crop: cropFor(area), signal, onProgress });
+  const built = await buildArea(area, features, { crop: cropFor(area), usePublished, signal, onProgress });
   return { area, features, notes, ...built };
 }
 
@@ -91,7 +91,7 @@ export async function loadArea(area, { signal, onProgress = () => {}, cropFor = 
  * inside `crop` (a lon/lat ring) when given. A crop that keeps no runs is
  * ignored (returned crop: null).
  */
-export async function buildArea(area, features, { crop = null, signal, onProgress = () => {} } = {}) {
+export async function buildArea(area, features, { crop = null, usePublished = true, signal, onProgress = () => {} } = {}) {
   let model = null;
   if (crop) {
     const kept = cropFeatures(features, crop);
@@ -105,6 +105,6 @@ export async function buildArea(area, features, { crop = null, signal, onProgres
   onProgress('Loading terrain…');
   const dem = await loadDem(model.proj, model.radius * Math.SQRT2 * 1.03, { signal });
   attachElevation(model, dem);
-  const stats = computeStats(area, model, dem, { cropped: !!crop });
+  const stats = computeStats(area, model, dem, { cropped: !!crop, usePublished });
   return { model, dem, stats, crop };
 }

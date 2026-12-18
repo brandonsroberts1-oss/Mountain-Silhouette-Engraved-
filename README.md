@@ -20,7 +20,7 @@ real elevation model, and are drawn in one of two views:
 |---|---|
 | **Finished-looking trails** | OSM run segments are joined into continuous trails and smoothed to remove GPS jitter. Flicker where trails pass behind ridges is cleaned up. Trails are drawn as **tapered strokes** or **even-width lines**, and terrain lines stop short of each trail so it stands out. |
 | **Search** | Ski areas worldwide via OpenSkiMap. Falls back to OpenStreetMap Nominatim + Overpass if needed. |
-| **Stats** | Summit and base elevation, vertical drop, trail count with a difficulty breakdown, toughest run, lift count, location, and coordinates (centre, summit or base; decimal or DMS). Every value can be overridden. |
+| **Stats** | Summit and base elevation, vertical drop, trail and lift counts as the resort publishes them (from its Wikipedia infobox, for about 670 ski areas, most North American resorts among them), else estimated from the map. Also toughest run, location, and coordinates (centre, summit or base; decimal or DMS). Every value can be overridden; published and typed numbers print exactly as given. |
 | **Templates** | **Summit** (art over title + icon stats row), **Topo** (contour map, checkered map border, title cartouche, north arrow), **Badge** (round seal with text on arcs), **Lift Ticket** (tear-off stub, dotted stat leaders, serial number made from the coordinates). |
 | **Crop trails** | When a ski area's data takes in a neighbouring resort (or a customer wants just one peak), **Crop trails…** opens a north-up plan of every run and lift: draw a loop around the ones to keep. Runs and lifts with less than half their length inside the loop are left off, and the artwork, framing, stats and coordinates are redrawn from what's kept (summit, base and centre then come from the terrain under the kept trails). The crop is remembered for that ski area; **Show all** removes it. |
 | **Personalisation** | Title, location line, a script-font message ("Our first run together · 2026"), and a **favourite run** drawn as a ribbon with a star or heart marker. |
@@ -144,9 +144,20 @@ without `npm run build-data`) or a ski area isn't in it:
 Every network request has a deadline. The loading pill shows elapsed time and a
 **Cancel** button, and failures name the source and reason.
 
-**Elevation:** [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
+**Published stats:** each data build fetches every English Wikipedia article
+that uses *Infobox ski area* (lead sections only, about 18 requests) and reads
+its top and base elevation, vertical, number of trails and lift total, as the
+resort advertises them. Articles are matched to ski areas by Wikidata ID, or
+by a similar name within a few kilometres. The app uses these figures where
+they exist (switchable in *Stats*), names the article with a link, and shows
+the map estimate alongside. If Wikipedia can't be reached during a build, the
+previous build's figures are reused. Coverage is good in North America and
+thinner in Europe, where English Wikipedia has fewer resort infoboxes.
+
+**Elevation estimates:** [AWS Terrain Tiles](https://registry.opendata.aws/terrain-tiles/)
 (Terrarium PNG, zoom ≤ 14). OpenSkiMap's own min/max elevation is used when
-available.
+available. These are the highest and lowest points of mapped runs and lifts,
+which can differ from a resort's advertised summit and base by tens of metres.
 
 **Licence:** trail data © OpenStreetMap contributors (ODbL), with Skimap.org
 data, processed by OpenSkiMap (or, for the fallback, the OpenStreetMap extract
@@ -154,11 +165,12 @@ courtesy of opensnowmap.org, with Natural Earth region names). The published
 `data/` folder carries the matching notice in `data/LICENSE.txt`, and the app
 footer credits the source in use.
 
+Without published figures, the trail count is estimated from the map.
 OpenStreetMap often splits a run into several segments and maps some glades or
-connectors without names. The trail count groups segments by name and only counts
-unnamed segments longer than 250 m, so it can differ from a resort's advertised
-number. Type the official figure into the *Trails* override when selling a
-product.
+connectors without names, so the estimate groups segments by name and only
+counts unnamed segments longer than 250 m. It can differ a lot from a resort's
+advertised number: check the resort's site and type the official figure into
+the *Trails* box.
 
 ## Project layout
 
@@ -173,7 +185,7 @@ js/data/                       bundled data (local.js), OpenSkiMap API, Overpass
                                request deadlines (net.js), terrain tiles, model + stats
 scripts/build-data.mjs         trail data build → data/index.json + data/areas/*.json
 scripts/data/                  readers: OpenSkiMap GeoJSON, OpenSnowMap OSM XML (fallback),
-                               Natural Earth regions; downloads with retries
+                               Natural Earth regions, Wikipedia infobox stats; downloads with retries
 scripts/data-summary.mjs       prints the source, size and a few known resorts of a data build
 .github/workflows/pages.yml    builds the data (weekly) and deploys app + data to GitHub Pages
 js/render/scene.js             3D oblique projection, ray-marched hidden lines,
@@ -193,7 +205,7 @@ fonts/                         Cinzel, Playfair Display, Bebas Neue, Josefin San
 ## Tests
 
 ```bash
-npm test             # unit tests (node --test): geometry, contours, hidden lines, stats, crop, text, SVG safety
+npm test             # unit tests (node --test): geometry, contours, hidden lines, stats, published stats, crop, text, SVG safety
 npm run test:e2e     # headless Chromium end-to-end run with all APIs mocked (needs Playwright)
 npm run test:layout  # geometric check of every template × size × worst-case text (needs Playwright)
 ```
